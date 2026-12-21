@@ -126,9 +126,6 @@ impl TestEnv {
         let base_env = build_container_env(manifest, &self.workspace, "test-runner");
         let action_cache = ActionCache::new(self.actions_dir.clone(), reqwest::Client::new());
 
-        let node_runtimes =
-            chimera::node::NodeRuntimes::single(docker_resources.node_path(None).into());
-
         run_all_steps(
             manifest,
             &self.job_client,
@@ -139,11 +136,16 @@ impl TestEnv {
             "fake-token",
             cancel,
             Some(docker_resources),
-            &node_runtimes,
+            &chimera::node::NodeRuntimes::Container(container_externals()),
             None,
         )
         .await
     }
+}
+
+// Share the mounted runtime cache across container tests.
+fn container_externals() -> std::path::PathBuf {
+    std::env::temp_dir().join("chimera-test-externals")
 }
 
 /// Set up Docker resources for a job. Returns resources that must be cleaned up.
@@ -160,12 +162,6 @@ pub async fn setup_docker(
     let mut resources = JobDockerResources::new(docker);
 
     let workflow_files_path = workspace.workflow_dir();
-    // Shared across tests on purpose: a per-test directory means re-downloading
-    // every Node runtime for every container test. Concurrent downloads are safe —
-    // they extract to a temp dir and rename into place.
-    let externals_dir = std::env::temp_dir().join("chimera-test-externals");
-    std::fs::create_dir_all(&externals_dir).unwrap();
-
     resources
         .setup(&SetupParams {
             runner_name: "test-runner",
@@ -177,7 +173,7 @@ pub async fn setup_docker(
             runner_temp_host_path: workspace.runner_temp(),
             actions_host_path: &tmp.path().join("actions"),
             tool_cache_host_path: workspace.tool_cache(),
-            externals_dir: &externals_dir,
+            externals_dir: &container_externals(),
         })
         .await
         .unwrap();

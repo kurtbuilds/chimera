@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -12,105 +11,49 @@ use tracing::{debug, info, warn};
 /// self-installer re-execs `process.execPath`.
 const NODE_VERSIONS: &[(&str, &str)] = &[("20", "v20.18.3"), ("24", "v24.19.0")];
 
-/// Used for actions that declare a runtime we do not ship.
-pub(crate) const DEFAULT_MAJOR: &str = "20";
+const DEFAULT_MAJOR: &str = "20";
 
-/// The Node binaries available to node actions, keyed by major version.
 #[derive(Debug, Clone)]
-pub struct NodeRuntimes {
-    by_major: BTreeMap<String, PathBuf>,
-    default_path: PathBuf,
+pub enum NodeRuntimes {
+    Single(PathBuf),
+    Host(PathBuf),
+    Container(PathBuf),
 }
 
 impl NodeRuntimes {
-    /// A set backed by one binary, where every declared runtime resolves to it.
-    /// For callers that already have a Node they trust — tests, and hosts wanting
-    /// to pin their own install rather than let the runner download one.
     pub fn single(path: PathBuf) -> Self {
-        Self {
-            by_major: NODE_VERSIONS
-                .iter()
-                .map(|(major, _)| ((*major).to_string(), path.clone()))
-                .collect(),
-            default_path: path,
-        }
+        Self::Single(path)
     }
 
-    /// The binary for the runtime an action declared.
-    ///
-    /// Anything we do not have falls back to the default rather than failing the
-    /// step — node12 and node16 actions are long past EOL and the official runner
-    /// runs them on a current runtime too.
-    pub fn resolve(&self, major: Option<&str>) -> &Path {
-        let Some(major) = major else {
-            return &self.default_path;
+    /// Called only when a JavaScript action entry point is about to run.
+    pub async fn resolve(&self, major: Option<&str>) -> Result<PathBuf> {
+        let (dir, os) = match self {
+            Self::Single(path) => return Ok(path.clone()),
+            Self::Host(dir) => (dir, std::env::consts::OS),
+            Self::Container(dir) => (dir, "linux"),
         };
-        match self.by_major.get(major) {
-            Some(path) => path,
-            None => {
-                warn!(
-                    requested = major,
-                    using = DEFAULT_MAJOR,
-                    "action wants a Node runtime this runner does not ship"
-                );
-                &self.default_path
-            }
-        }
-    }
-
-    /// The same set of runtimes as seen from somewhere else in the filesystem —
-    /// a container that has the externals directory bind-mounted at `root`.
-    pub fn remapped(&self, root: &str) -> BTreeMap<String, String> {
-        self.by_major
+        let arch = std::env::consts::ARCH;
+        let default = NODE_VERSIONS
             .iter()
-            .filter_map(|(major, path)| {
-                let dir = path.parent()?.parent()?.file_name()?.to_str()?;
-                Some((major.clone(), format!("{root}/{dir}/bin/node")))
-            })
-            .collect()
-    }
-}
-
-/// Ensure every supported node binary is available for the current host platform.
-pub async fn ensure_node(externals_dir: &Path) -> Result<NodeRuntimes> {
-    ensure_node_for_platform(externals_dir, std::env::consts::OS, std::env::consts::ARCH).await
-}
-
-/// Ensure every supported node binary is available for Linux (container execution).
-pub async fn ensure_linux_node(externals_dir: &Path) -> Result<NodeRuntimes> {
-    ensure_node_for_platform(externals_dir, "linux", std::env::consts::ARCH).await
-}
-
-async fn ensure_node_for_platform(
-    externals_dir: &Path,
-    os: &str,
-    arch: &str,
-) -> Result<NodeRuntimes> {
-    let mut by_major = BTreeMap::new();
-
-    for (major, version) in NODE_VERSIONS {
-        match ensure_one(externals_dir, os, arch, major, version).await {
-            Ok(path) => {
-                by_major.insert((*major).to_string(), path);
-            }
-            // A runtime we cannot fetch is only fatal if it is the one we fall back
-            // to; otherwise the actions that want it degrade to the default.
-            Err(e) if *major != DEFAULT_MAJOR => {
-                warn!(major, error = %e, "could not provision Node runtime");
+            .find(|(m, _)| *m == DEFAULT_MAJOR)
+            .context("missing default Node runtime")?;
+        let &(requested, version) = NODE_VERSIONS
+            .iter()
+            .find(|(m, _)| Some(*m) == major)
+            .unwrap_or(default);
+        let path = match ensure_one(dir, os, arch, requested, version).await {
+            Ok(path) => path,
+            Err(e) if requested != DEFAULT_MAJOR => {
+                warn!(major = requested, error = %e, "could not provision Node runtime, using default");
+                ensure_one(dir, os, arch, default.0, default.1).await?
             }
             Err(e) => return Err(e),
+        };
+        if matches!(self, Self::Container(_)) {
+            return Ok(Path::new("/github/externals").join(path.strip_prefix(dir)?));
         }
+        Ok(path)
     }
-
-    let default_path = by_major
-        .get(DEFAULT_MAJOR)
-        .cloned()
-        .with_context(|| format!("no Node {DEFAULT_MAJOR} runtime available"))?;
-
-    Ok(NodeRuntimes {
-        by_major,
-        default_path,
-    })
 }
 
 async fn ensure_one(

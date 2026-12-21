@@ -1,80 +1,44 @@
 use super::*;
 
-fn runtimes(entries: &[(&str, &str)]) -> NodeRuntimes {
-    let by_major: BTreeMap<String, PathBuf> = entries
-        .iter()
-        .map(|(major, path)| ((*major).to_string(), PathBuf::from(path)))
-        .collect();
-    let default_path = by_major
-        .get(DEFAULT_MAJOR)
-        .cloned()
-        .unwrap_or_else(|| PathBuf::from("/externals/node20-linux-x64/bin/node"));
-    NodeRuntimes {
-        by_major,
-        default_path,
+fn cache_binary(dir: &Path, major: &str, os: &str) -> PathBuf {
+    let arch = match std::env::consts::ARCH {
+        "x86_64" | "x86" => "x64",
+        "aarch64" => "arm64",
+        other => other,
+    };
+    let path = dir.join(format!("node{major}-{os}-{arch}/bin/node"));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, b"cached").unwrap();
+    path
+}
+
+#[tokio::test]
+async fn host_action_uses_only_its_requested_major() {
+    let tmp = tempfile::tempdir().unwrap();
+    let os = match std::env::consts::OS {
+        "macos" => "darwin",
+        other => other,
+    };
+    let node = cache_binary(tmp.path(), "24", os);
+    let runtimes = NodeRuntimes::Host(tmp.path().to_owned());
+    assert_eq!(runtimes.resolve(Some("24")).await.unwrap(), node);
+    assert_eq!(tmp.path().read_dir().unwrap().count(), 1);
+}
+
+#[tokio::test]
+async fn container_actions_select_linux_binaries_under_the_mount() {
+    let tmp = tempfile::tempdir().unwrap();
+    let runtimes = NodeRuntimes::Container(tmp.path().to_owned());
+    let cached = |major| {
+        let node = cache_binary(tmp.path(), major, "linux");
+        Path::new("/github/externals").join(node.strip_prefix(tmp.path()).unwrap())
+    };
+    let current = cached("24");
+    let default = cached("20");
+    assert_eq!(runtimes.resolve(Some("24")).await.unwrap(), current);
+    for version in [Some("20"), Some("16"), None] {
+        assert_eq!(runtimes.resolve(version).await.unwrap(), default);
     }
-}
-
-fn both() -> NodeRuntimes {
-    runtimes(&[
-        ("20", "/externals/node20-linux-x64/bin/node"),
-        ("24", "/externals/node24-linux-x64/bin/node"),
-    ])
-}
-
-#[test]
-fn resolves_the_declared_major() {
-    let rt = both();
-
-    assert_eq!(
-        rt.resolve(Some("24")),
-        Path::new("/externals/node24-linux-x64/bin/node")
-    );
-    assert_eq!(
-        rt.resolve(Some("20")),
-        Path::new("/externals/node20-linux-x64/bin/node")
-    );
-}
-
-#[test]
-fn falls_back_when_the_action_declares_nothing() {
-    assert_eq!(
-        both().resolve(None),
-        Path::new("/externals/node20-linux-x64/bin/node")
-    );
-}
-
-/// node12 and node16 actions still exist in the wild and must not hard-fail.
-#[test]
-fn falls_back_for_a_runtime_we_do_not_ship() {
-    assert_eq!(
-        both().resolve(Some("16")),
-        Path::new("/externals/node20-linux-x64/bin/node")
-    );
-}
-
-#[test]
-fn falls_back_when_a_download_was_skipped() {
-    let rt = runtimes(&[("20", "/externals/node20-linux-x64/bin/node")]);
-
-    assert_eq!(
-        rt.resolve(Some("24")),
-        Path::new("/externals/node20-linux-x64/bin/node")
-    );
-}
-
-#[test]
-fn remaps_every_runtime_under_the_container_mount() {
-    let remapped = both().remapped("/github/externals");
-
-    assert_eq!(
-        remapped.get("20").map(String::as_str),
-        Some("/github/externals/node20-linux-x64/bin/node")
-    );
-    assert_eq!(
-        remapped.get("24").map(String::as_str),
-        Some("/github/externals/node24-linux-x64/bin/node")
-    );
 }
 
 #[test]

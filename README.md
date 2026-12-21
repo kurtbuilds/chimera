@@ -88,6 +88,10 @@ files left by earlier jobs, including credentials. Use `persist-credentials: fal
 when later steps do not need Git authentication. Monitor disk use and prune
 unused checkouts with the daemon stopped.
 
+Chimera downloads and caches Node when a JavaScript action first runs. Shell-only
+jobs do not require access to nodejs.org. Container actions that use JavaScript
+need a Linux runtime in the host cache.
+
 ## Supported features
 
 - Host and container step execution (`run:`, `container:`, `services:`)

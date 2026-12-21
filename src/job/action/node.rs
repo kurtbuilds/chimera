@@ -61,6 +61,7 @@ pub async fn run_node_action(
     env.extend(build_action_inputs(metadata, step, &expr_ctx)?);
 
     let timeout = step.timeout();
+    let node_path = node_runtimes.resolve(node_major).await?;
 
     // Container mode: run via docker exec with remapped paths
     if let Some(resources) = docker_resources.filter(|r| r.job_container_id().is_some()) {
@@ -86,7 +87,7 @@ pub async fn run_node_action(
         let result = crate::docker::exec::docker_exec(
             resources.docker(),
             container_id,
-            vec![resources.node_path(node_major).into(), container_script],
+            vec![node_path.to_string_lossy().into_owned(), container_script],
             &env,
             "/github/workspace",
             job_state,
@@ -115,7 +116,7 @@ pub async fn run_node_action(
     );
 
     let script_path_str = script_path.to_string_lossy();
-    let node_path_str = node_runtimes.resolve(node_major).to_string_lossy();
+    let node_path_str = node_path.to_string_lossy();
     let result = run_process(
         &node_path_str,
         &[OsStr::new(script_path_str.as_ref())],

@@ -370,12 +370,16 @@ async fn continue_on_error_works() {
         "fake-token",
         JobCancel::new(),
         None,
-        &crate::node::NodeRuntimes::single("node".into()),
+        &crate::node::NodeRuntimes::Host(tmp.path().join("externals")),
         None,
     )
     .await
     .unwrap();
     assert_eq!(result.0, JobConclusion::Succeeded);
+    assert!(
+        !tmp.path().join("externals").exists(),
+        "shell steps provisioned Node"
+    );
 }
 
 #[tokio::test]

@@ -23,6 +23,7 @@ use crate::job::execute::{resolve_container_specs, run_all_steps};
 use crate::job::live_feed::LiveFeed;
 use crate::job::schema::JobManifest;
 use crate::job::workspace::Workspace;
+use crate::node::NodeRuntimes;
 
 use super::cancel::{spawn_cancel_poller, spawn_shutdown_canceller};
 use super::env::{build_base_env, build_container_env};
@@ -356,11 +357,11 @@ impl Runner {
             .write_event_file(&event_data)
             .context("writing event payload")?;
 
-        // Ensure the node binaries are available for the host platform.
-        // Used by node actions in host mode; container mode downloads its own Linux set.
-        let node_runtimes = crate::node::ensure_node(&self.paths.externals_dir())
-            .await
-            .context("ensuring node binaries")?;
+        let node_runtimes = if manifest.has_container() {
+            NodeRuntimes::Container(self.paths.externals_dir())
+        } else {
+            NodeRuntimes::Host(self.paths.externals_dir())
+        };
 
         // Set up Docker resources if the job needs containers or services
         let mut docker_resources = if manifest.has_container() || manifest.has_services() {
@@ -423,7 +424,7 @@ impl Runner {
         client: &reqwest::Client,
         cancel: JobCancel,
         workspace: &Workspace,
-        node_runtimes: &crate::node::NodeRuntimes,
+        node_runtimes: &NodeRuntimes,
         docker_resources: &mut Option<JobDockerResources>,
     ) -> Result<()> {
         // Choose env builder based on execution mode
