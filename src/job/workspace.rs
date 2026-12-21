@@ -6,6 +6,7 @@ use tracing::warn;
 
 pub struct Workspace {
     workspace_dir: PathBuf,
+    preserve_workspace: bool,
     runner_temp: PathBuf,
     tool_cache: PathBuf,
     env_file: PathBuf,
@@ -24,17 +25,49 @@ impl Workspace {
         runner_name: &str,
         repo_full_name: &str,
     ) -> Result<Self> {
-        // Layout: work/{runner}/{repo}/{repo}/ (doubled repo matches GitHub convention)
+        Self::create_for_job(
+            work_dir,
+            tmp_dir,
+            tool_cache_dir,
+            runner_name,
+            repo_full_name,
+            false,
+        )
+    }
+
+    pub(crate) fn create_for_job(
+        work_dir: &Path,
+        tmp_dir: &Path,
+        tool_cache_dir: &Path,
+        runner_name: &str,
+        repo_full_name: &str,
+        preserve_workspace: bool,
+    ) -> Result<Self> {
         let repo_short = repo_full_name
             .split('/')
             .next_back()
             .unwrap_or(repo_full_name);
-        let workspace_dir = work_dir.join(runner_name).join(repo_short).join(repo_short);
+        let runner_work = work_dir.join(runner_name);
+        let workspace_dir = if preserve_workspace {
+            let (owner, repo) = repo_full_name
+                .split_once('/')
+                .context("missing repository owner")?;
+            for part in [owner, repo] {
+                anyhow::ensure!(
+                    !matches!(part, "" | "." | "..") && !part.contains(['/', '\\']),
+                    "invalid repository name"
+                );
+            }
+            runner_work.join(owner).join(repo).join(repo)
+        } else {
+            runner_work.join(repo_short).join(repo_short)
+        };
         let runner_temp = tmp_dir.join(runner_name);
         let tool_cache = tool_cache_dir.to_path_buf();
 
-        // Files live one level above workspace
-        let parent = workspace_dir.parent().context("workspace has no parent")?;
+        // Workflow commands and event data always expire with the job.
+        let parent = runner_temp.join("workflow");
+        std::fs::create_dir_all(&parent)?;
         let env_file = parent.join("_env");
         let path_file = parent.join("_path");
         let output_file = parent.join("_output");
@@ -44,8 +77,6 @@ impl Workspace {
 
         std::fs::create_dir_all(&workspace_dir)
             .with_context(|| format!("creating workspace dir {}", workspace_dir.display()))?;
-        std::fs::create_dir_all(&runner_temp)
-            .with_context(|| format!("creating runner temp dir {}", runner_temp.display()))?;
         std::fs::create_dir_all(&tool_cache)
             .with_context(|| format!("creating tool cache dir {}", tool_cache.display()))?;
 
@@ -67,6 +98,7 @@ impl Workspace {
 
         Ok(Self {
             workspace_dir,
+            preserve_workspace,
             runner_temp,
             tool_cache,
             env_file,
@@ -76,6 +108,12 @@ impl Workspace {
             step_summary_file,
             event_file,
         })
+    }
+
+    pub fn workflow_dir(&self) -> &Path {
+        self.env_file
+            .parent()
+            .expect("env file has a workflow directory")
     }
 
     pub fn workspace_dir(&self) -> &Path {
@@ -178,7 +216,7 @@ impl Workspace {
     }
 
     pub fn cleanup(&self) -> Result<()> {
-        if self.workspace_dir.exists() {
+        if !self.preserve_workspace && self.workspace_dir.exists() {
             // Remove the runner's work directory (parent of parent of workspace)
             let runner_work = self
                 .workspace_dir

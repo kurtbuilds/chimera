@@ -356,3 +356,15 @@ fn without_duplicates_keeps_distinct_modes() {
 
     assert_eq!(without_duplicates(binds).len(), 2);
 }
+
+#[test]
+fn container_purge_preserves_only_the_requested_workspace() {
+    assert!(
+        purge_command(false)
+            .iter()
+            .any(|arg| arg == JOB_WORKSPACE_PATH)
+    );
+    let retained = purge_command(true);
+    assert!(!retained.iter().any(|arg| arg == JOB_WORKSPACE_PATH));
+    assert!(retained.iter().any(|arg| arg == JOB_TEMP_PATH));
+}

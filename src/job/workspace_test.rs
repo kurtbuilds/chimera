@@ -116,3 +116,45 @@ fn clear_sub_step_files_keeps_only_the_summary() {
         "# Summary\n"
     );
 }
+
+#[test]
+fn persistent_jobs_reuse_only_the_same_runners_checkout() {
+    let root = tempfile::tempdir().unwrap();
+    let create = |runner, repo| {
+        Workspace::create_for_job(
+            &root.path().join("work"),
+            &root.path().join("tmp"),
+            &root.path().join("tools"),
+            runner,
+            repo,
+            true,
+        )
+        .unwrap()
+    };
+    let ws = create("first", "owner/repo");
+    std::fs::create_dir(ws.workspace_dir().join(".git")).unwrap();
+    std::fs::write(ws.workspace_dir().join("artifact"), "cached").unwrap();
+    std::fs::write(ws.event_file(), "private").unwrap();
+    std::fs::write(ws.runner_temp().join("credential"), "private").unwrap();
+    ws.cleanup().unwrap();
+    assert!(!ws.event_file().exists());
+    assert!(!ws.runner_temp().exists());
+    let next = create("first", "owner/repo");
+    assert!(next.workspace_dir().join(".git").is_dir());
+    assert_eq!(
+        std::fs::read_to_string(next.workspace_dir().join("artifact")).unwrap(),
+        "cached"
+    );
+    assert!(
+        !create("first", "other/repo")
+            .workspace_dir()
+            .join("artifact")
+            .exists()
+    );
+    assert!(
+        !create("second", "owner/repo")
+            .workspace_dir()
+            .join("artifact")
+            .exists()
+    );
+}

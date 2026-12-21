@@ -41,6 +41,7 @@ pub struct Runner {
     pub(super) credentials: RunnerCredentials,
     pub(super) paths: ChimeraPaths,
     pub(super) state: Option<Arc<DaemonState>>,
+    pub(crate) preserve_workspace: bool,
     pub(super) cache_port: u16,
     pub(super) cache_scopes: Arc<ScopeRegistry>,
     /// Cancelled by the daemon when it stops waiting for jobs to finish at shutdown.
@@ -62,6 +63,7 @@ impl Runner {
             credentials,
             paths,
             state: Some(state),
+            preserve_workspace: false,
             cache_port,
             cache_scopes,
             stop_jobs,
@@ -266,17 +268,18 @@ impl Runner {
             .configure_from_manifest(&manifest)
             .context("configuring job client from manifest")?;
 
-        let repo = manifest
-            .repository()
-            .unwrap_or_else(|_| "unknown/repo".into());
-
-        self.report_running(&repo, &manifest.plan.job_id).await;
+        let repo = manifest.repository().ok();
+        self.report_running(
+            repo.as_deref().unwrap_or("unknown/repo"),
+            &manifest.plan.job_id,
+        )
+        .await;
 
         // From this point, any failure must report back to GitHub via complete_job.
         // Otherwise GitHub hangs waiting for a completion that never comes.
         let job_client = Arc::new(job_client);
         let result = self
-            .run_job(&manifest, &job_client, client, cancel, &repo)
+            .run_job(&manifest, &job_client, client, cancel, repo.as_deref())
             .await;
 
         if let Err(ref e) = result {
@@ -303,17 +306,45 @@ impl Runner {
         job_client: &Arc<JobClient>,
         client: &reqwest::Client,
         cancel: JobCancel,
-        repo: &str,
+        repo: Option<&str>,
     ) -> Result<()> {
-        let workspace = Workspace::create(
-            &self.paths.work_dir(),
+        let repo = if self.preserve_workspace {
+            repo.context("persistent workspace needs a repository")?
+        } else {
+            repo.unwrap_or("unknown/repo")
+        };
+        let work_dir = if self.preserve_workspace {
+            self.paths.root.join("persistent")
+        } else {
+            self.paths.work_dir()
+        };
+        let workspace = Workspace::create_for_job(
+            &work_dir,
             &self.paths.tmp_dir(),
             &self.paths.tool_cache_dir(),
             &self.name,
             repo,
+            self.preserve_workspace,
         )
         .context("creating workspace")?;
 
+        let result = self
+            .run_in_workspace(manifest, job_client, client, cancel, &workspace)
+            .await;
+        if let Err(e) = workspace.cleanup() {
+            warn!(error = %e, "workspace cleanup failed");
+        }
+        result
+    }
+
+    async fn run_in_workspace(
+        &self,
+        manifest: &JobManifest,
+        job_client: &Arc<JobClient>,
+        client: &reqwest::Client,
+        cancel: JobCancel,
+        workspace: &Workspace,
+    ) -> Result<()> {
         // Write the event payload so actions can read it via GITHUB_EVENT_PATH
         let event_data = manifest
             .context_data
@@ -336,13 +367,9 @@ impl Runner {
             let docker = crate::docker::client::connect(None)?;
             crate::docker::client::ping(&docker).await?;
             let mut resources = JobDockerResources::new(docker);
+            resources.preserve_workspace = self.preserve_workspace;
 
             let (job_container, services) = resolve_container_specs(manifest)?;
-
-            let workflow_files_path = workspace
-                .workspace_dir()
-                .parent()
-                .context("workspace has no parent")?;
 
             if let Err(e) = resources
                 .setup(&SetupParams {
@@ -351,7 +378,7 @@ impl Runner {
                     job_container: job_container.as_ref(),
                     services: &services,
                     workspace_host_path: workspace.workspace_dir(),
-                    workflow_files_host_path: workflow_files_path,
+                    workflow_files_host_path: workspace.workflow_dir(),
                     runner_temp_host_path: workspace.runner_temp(),
                     actions_host_path: &self.paths.actions_dir(),
                     tool_cache_host_path: workspace.tool_cache(),
@@ -360,9 +387,6 @@ impl Runner {
                 .await
             {
                 resources.cleanup().await;
-                if let Err(cleanup_err) = workspace.cleanup() {
-                    warn!(error = %cleanup_err, "workspace cleanup failed");
-                }
                 return Err(e.context("setting up Docker resources"));
             }
             Some(resources)
@@ -377,7 +401,7 @@ impl Runner {
                 job_client,
                 client,
                 cancel,
-                &workspace,
+                workspace,
                 &node_runtimes,
                 &mut docker_resources,
             )
@@ -387,10 +411,6 @@ impl Runner {
             resources.cleanup().await;
         }
         super::orphans::kill_orphans(&manifest.plan.job_id).await;
-
-        if let Err(e) = workspace.cleanup() {
-            warn!(error = %e, "workspace cleanup failed");
-        }
 
         result
     }

@@ -38,7 +38,7 @@ See [docs/gh-protocol.md](docs/gh-protocol.md) for the full spec, API and auth f
 
 ## Usage
 
-Register runners the same way you would with the official runner, then start the daemon. Runners poll for jobs concurrently — each job gets a clean workspace and can use Docker containers as needed.
+Register runners the same way you would with the official runner, then start the daemon. Runners poll for jobs concurrently — by default each job gets a clean workspace and can use Docker containers as needed.
 
 ```
 chimera register --url https://github.com/org/repo --token AABBC... --name runner-0
@@ -77,7 +77,16 @@ runners = ["runner-0", "runner-1"]
 [daemon]
 log_format = "text"           # "text" or "json" (json works well with journald)
 shutdown_timeout_secs = 300
+preserve_workspace = false
 ```
+
+Set `preserve_workspace = true` only for a daemon dedicated to trusted jobs.
+Each runner reuses a checkout under `persistent/<runner>/<owner>/<repo>/<repo>`. Job files
+and temporary directories are still removed. Use `clean: false` with
+`actions/checkout` to retain untracked build outputs. A job can read or modify
+files left by earlier jobs, including credentials. Use `persist-credentials: false`
+when later steps do not need Git authentication. Monitor disk use and prune
+unused checkouts with the daemon stopped.
 
 ## Supported features
 

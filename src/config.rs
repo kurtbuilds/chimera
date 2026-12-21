@@ -26,6 +26,8 @@ pub struct DaemonConfig {
     pub log_format: String,
     #[serde(default = "default_shutdown_timeout")]
     pub shutdown_timeout_secs: u64,
+    #[serde(default)]
+    pub preserve_workspace: bool,
 }
 
 impl Default for DaemonConfig {
@@ -33,6 +35,7 @@ impl Default for DaemonConfig {
         Self {
             log_format: default_log_format(),
             shutdown_timeout_secs: default_shutdown_timeout(),
+            preserve_workspace: false,
         }
     }
 }

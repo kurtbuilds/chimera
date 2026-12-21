@@ -327,7 +327,7 @@ fn build_container_env(host_env: &HashMap<String, String>) -> HashMap<String, St
 
 fn build_bind_mounts(workspace: &Workspace, action_dir: Option<&Path>) -> Result<Vec<String>> {
     let workspace_dir = workspace.workspace_dir();
-    let workflow_files = workspace_dir.parent().context("workspace has no parent")?;
+    let workflow_files = workspace.workflow_dir();
 
     let mut binds = vec![
         format!("{}:/github/workspace", workspace_dir.display()),

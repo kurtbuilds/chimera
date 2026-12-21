@@ -39,6 +39,7 @@ async fn setup() -> (MockServer, Arc<TokenManager>, watch::Sender<bool>) {
 
 fn make_runner() -> Runner {
     Runner {
+        preserve_workspace: false,
         name: "test-runner".into(),
         credentials: crate::config::RunnerCredentials {
             info: crate::config::RunnerInfo {

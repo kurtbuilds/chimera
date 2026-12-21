@@ -64,6 +64,7 @@ fn config_load_save_roundtrip() {
         daemon: DaemonConfig {
             log_format: "json".into(),
             shutdown_timeout_secs: 300,
+            preserve_workspace: true,
         },
         runners: vec!["runner-0".into(), "runner-1".into()],
         ..Default::default()
@@ -74,6 +75,7 @@ fn config_load_save_roundtrip() {
 
     assert_eq!(loaded.runners.len(), 2);
     assert_eq!(loaded.runners[0], "runner-0");
+    assert!(loaded.daemon.preserve_workspace);
     assert_eq!(loaded.daemon.log_format, "json");
 }
 

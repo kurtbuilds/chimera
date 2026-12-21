@@ -159,7 +159,7 @@ pub async fn setup_docker(
     let job_id = uuid::Uuid::new_v4().to_string();
     let mut resources = JobDockerResources::new(docker);
 
-    let workflow_files_path = workspace.workspace_dir().parent().unwrap();
+    let workflow_files_path = workspace.workflow_dir();
     // Shared across tests on purpose: a per-test directory means re-downloading
     // every Node runtime for every container test. Concurrent downloads are safe —
     // they extract to a temp dir and rename into place.

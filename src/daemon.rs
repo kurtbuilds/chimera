@@ -394,8 +394,9 @@ impl Daemon {
             let runner_name = name.clone();
             let cache_scopes = Arc::clone(&cache_scopes);
             let stop_jobs = stop_jobs.clone();
+            let preserve_workspace = self.config.daemon.preserve_workspace;
             let make_runner = move || {
-                Runner::with_state(
+                let mut runner = Runner::with_state(
                     runner_name.clone(),
                     creds.clone(),
                     paths.clone(),
@@ -403,7 +404,9 @@ impl Daemon {
                     cache_port,
                     Arc::clone(&cache_scopes),
                     stop_jobs.clone(),
-                )
+                );
+                runner.preserve_workspace = preserve_workspace;
+                runner
             };
 
             let rx = shutdown_rx.clone();

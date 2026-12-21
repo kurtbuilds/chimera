@@ -42,6 +42,7 @@ pub struct SetupParams<'a> {
 
 /// Owns all Docker resources for a single job and guarantees cleanup.
 pub struct JobDockerResources {
+    pub(crate) preserve_workspace: bool,
     docker: Docker,
     network_name: Option<String>,
     job_container_id: Option<String>,
@@ -74,6 +75,7 @@ impl JobDockerResources {
             service_container_map: HashMap::new(),
             service_ports: HashMap::new(),
             path_mappings: Vec::new(),
+            preserve_workspace: false,
             node_container_paths: std::collections::BTreeMap::new(),
             host_gateway_ip: None,
             image_env: HashMap::new(),
@@ -371,7 +373,7 @@ impl JobDockerResources {
     pub async fn cleanup(&mut self) {
         // Stop and remove job container
         if let Some(id) = self.job_container_id.take() {
-            purge_job_files(&self.docker, &id).await;
+            purge_job_files(&self.docker, &id, self.preserve_workspace).await;
             stop_and_remove(&self.docker, &id, "job container").await;
         }
 
@@ -459,8 +461,8 @@ impl JobDockerResources {
 /// Delete what the job wrote to the bind-mounted workspace and temp dirs, from inside
 /// the job container. A job container usually runs as root, so the files it writes are
 /// owned by root on the host, and the daemon's own workspace cleanup cannot delete them.
-async fn purge_job_files(docker: &Docker, container_id: &str) {
-    match exec_as_root(docker, container_id, purge_command()).await {
+async fn purge_job_files(docker: &Docker, container_id: &str, preserve_workspace: bool) {
+    match exec_as_root(docker, container_id, purge_command(preserve_workspace)).await {
         Ok(0) => debug!(container = %container_id, "job files purged"),
         Ok(code) => {
             warn!(container = %container_id, exit_code = code, "purging job files failed")
@@ -469,19 +471,13 @@ async fn purge_job_files(docker: &Docker, container_id: &str) {
     }
 }
 
-fn purge_command() -> Vec<String> {
-    // `find -delete` and not `rm -rf dir/*`: the glob skips dotfiles such as `.git`.
-    [
-        "find",
-        JOB_WORKSPACE_PATH,
-        JOB_TEMP_PATH,
-        "-mindepth",
-        "1",
-        "-delete",
-    ]
-    .into_iter()
-    .map(String::from)
-    .collect()
+fn purge_command(preserve_workspace: bool) -> Vec<String> {
+    let mut args = vec!["find", JOB_TEMP_PATH];
+    if !preserve_workspace {
+        args.push(JOB_WORKSPACE_PATH);
+    }
+    args.extend(["-mindepth", "1", "-delete"]);
+    args.into_iter().map(String::from).collect()
 }
 
 /// Run a command in a container as root, wait for it, and return its exit code.
