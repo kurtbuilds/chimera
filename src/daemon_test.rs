@@ -261,6 +261,35 @@ fn is_process_alive_for_dead_process() {
     assert!(!is_process_alive(1_000_000_000));
 }
 
+// --- Open file limit tests ---
+
+fn open_file_limit() -> libc::rlimit {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    assert_eq!(
+        unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) },
+        0
+    );
+    limit
+}
+
+#[test]
+fn raise_open_file_limit_sets_soft_limit_to_the_allowed_maximum() {
+    let before = open_file_limit();
+
+    raise_open_file_limit().unwrap();
+
+    let after = open_file_limit();
+    #[cfg(target_os = "macos")]
+    let allowed = before.rlim_max.min(MACOS_OPEN_MAX);
+    #[cfg(not(target_os = "macos"))]
+    let allowed = before.rlim_max;
+    assert_eq!(after.rlim_cur, allowed.max(before.rlim_cur));
+    assert_eq!(after.rlim_max, before.rlim_max);
+}
+
 // --- Status display tests ---
 
 fn snapshot_with_version(version: Option<&str>) -> StateSnapshot {

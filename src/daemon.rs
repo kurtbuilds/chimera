@@ -68,6 +68,38 @@ pub fn is_process_alive(pid: u32) -> bool {
     std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
+// --- Open file limit ---
+
+/// `OPEN_MAX` from `<sys/syslimits.h>`. macOS rejects a soft limit above it,
+/// even when the hard limit is unlimited.
+#[cfg(target_os = "macos")]
+const MACOS_OPEN_MAX: libc::rlim_t = 10240;
+
+/// Raises the soft open-file limit to the hard limit, which job steps inherit.
+/// The official runner gets this from the .NET runtime at startup. Without it a
+/// job under launchd runs with 256 descriptors, too few for a large link step.
+fn raise_open_file_limit() -> std::io::Result<()> {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    #[cfg(target_os = "macos")]
+    let target = limit.rlim_max.min(MACOS_OPEN_MAX);
+    #[cfg(not(target_os = "macos"))]
+    let target = limit.rlim_max;
+    if target <= limit.rlim_cur {
+        return Ok(());
+    }
+    limit.rlim_cur = target;
+    if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 // --- Runner state ---
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -349,6 +381,9 @@ impl Daemon {
     pub async fn run(self, mut signals: watch::Receiver<Option<Shutdown>>) -> Result<()> {
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let _pid_lock = PidLock::acquire(&self.paths.pid_file()).context("acquiring PID lock")?;
+        if let Err(e) = raise_open_file_limit() {
+            warn!(error = %e, "could not raise the open-file limit");
+        }
 
         // Start cache server if configured
         let cache_config = self.config.cache.clone();
