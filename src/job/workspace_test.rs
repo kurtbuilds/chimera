@@ -24,7 +24,7 @@ fn creates_all_directories() {
 
     // Verify workspace path structure
     let ws_str = ws.workspace_dir().to_string_lossy();
-    assert!(ws_str.contains("runner-0/repo/repo"));
+    assert!(ws_str.ends_with("owner/repo/runner-0"));
 }
 
 #[test]

@@ -119,11 +119,15 @@ fn path_construction() {
         paths.runner_dir("r0"),
         PathBuf::from("/home/user/.chimera/runners/r0")
     );
-    assert_eq!(paths.work_dir(), PathBuf::from("/home/user/.chimera/work"));
-    assert_eq!(
+    for path in [
+        paths.tmp_dir(),
         paths.tool_cache_dir(),
-        PathBuf::from("/home/user/.chimera/tool-cache")
-    );
+        paths.actions_dir(),
+        paths.externals_dir(),
+        paths.cache_dir(),
+    ] {
+        assert!(path.starts_with(&paths.cache) && !path.starts_with(&paths.root));
+    }
     assert_eq!(
         paths.pid_file(),
         PathBuf::from("/home/user/.chimera/chimera.pid")

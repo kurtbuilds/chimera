@@ -163,7 +163,7 @@ fn run_status(root: PathBuf) -> Result<()> {
     }
 
     println!("Root:       {}", paths.root.display());
-    println!("Work dir:   {}", paths.work_dir().display());
+    println!("Cache:      {}", paths.cache.display());
     println!("Temp dir:   {}", paths.tmp_dir().display());
     println!("Tool cache: {}", paths.tool_cache_dir().display());
     println!();

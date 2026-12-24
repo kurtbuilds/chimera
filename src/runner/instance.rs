@@ -314,13 +314,8 @@ impl Runner {
         } else {
             repo.unwrap_or("unknown/repo")
         };
-        let work_dir = if self.preserve_workspace {
-            self.paths.root.join("persistent")
-        } else {
-            self.paths.work_dir()
-        };
         let workspace = Workspace::create_for_job(
-            &work_dir,
+            &self.paths.cache,
             &self.paths.tmp_dir(),
             &self.paths.tool_cache_dir(),
             &self.name,

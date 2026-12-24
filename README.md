@@ -48,7 +48,8 @@ chimera start
 
 Jobs with `container:` run inside Docker. Jobs without it run on the host. Services always run as containers on a shared bridge network. Logs stream live to the GitHub UI.
 
-All state and data is stored in `~/.chimera` by default.
+Credentials, config, log and status are in `~/.chimera` by default. Checkouts and
+downloads are in `~/.cache/chimera`, which is safe to delete while the daemon is stopped.
 
 ## CLI
 
@@ -81,7 +82,7 @@ preserve_workspace = false
 ```
 
 Set `preserve_workspace = true` only for a daemon dedicated to trusted jobs.
-Each runner reuses a checkout under `persistent/<runner>/<owner>/<repo>/<repo>`. Job files
+Each runner reuses its checkout at `~/.cache/chimera/<owner>/<repo>/<runner>`. Job files
 and temporary directories are still removed. Use `clean: false` with
 `actions/checkout` to retain untracked build outputs. A job can read or modify
 files left by earlier jobs, including credentials. Use `persist-credentials: false`

@@ -43,25 +43,16 @@ impl Workspace {
         repo_full_name: &str,
         preserve_workspace: bool,
     ) -> Result<Self> {
-        let repo_short = repo_full_name
-            .split('/')
-            .next_back()
-            .unwrap_or(repo_full_name);
-        let runner_work = work_dir.join(runner_name);
-        let workspace_dir = if preserve_workspace {
-            let (owner, repo) = repo_full_name
-                .split_once('/')
-                .context("missing repository owner")?;
-            for part in [owner, repo] {
-                anyhow::ensure!(
-                    !matches!(part, "" | "." | "..") && !part.contains(['/', '\\']),
-                    "invalid repository name"
-                );
-            }
-            runner_work.join(owner).join(repo).join(repo)
-        } else {
-            runner_work.join(repo_short).join(repo_short)
-        };
+        let (owner, repo) = repo_full_name
+            .split_once('/')
+            .context("missing repository owner")?;
+        for part in [owner, repo] {
+            anyhow::ensure!(
+                !matches!(part, "" | "." | "..") && !part.contains(['/', '\\']),
+                "invalid repository name"
+            );
+        }
+        let workspace_dir = work_dir.join(owner).join(repo).join(runner_name);
         let runner_temp = tmp_dir.join(runner_name);
         let tool_cache = tool_cache_dir.to_path_buf();
 
@@ -217,14 +208,8 @@ impl Workspace {
 
     pub fn cleanup(&self) -> Result<()> {
         if !self.preserve_workspace && self.workspace_dir.exists() {
-            // Remove the runner's work directory (parent of parent of workspace)
-            let runner_work = self
-                .workspace_dir
-                .parent()
-                .and_then(|p| p.parent())
-                .context("workspace has no grandparent")?;
-            std::fs::remove_dir_all(runner_work)
-                .with_context(|| format!("removing workspace {}", runner_work.display()))?;
+            std::fs::remove_dir_all(&self.workspace_dir)
+                .with_context(|| format!("removing workspace {}", self.workspace_dir.display()))?;
         }
 
         if self.runner_temp.exists()
