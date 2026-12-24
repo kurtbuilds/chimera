@@ -99,12 +99,18 @@ pub struct RunnerCredentials {
 
 #[derive(Debug, Clone)]
 pub struct ChimeraPaths {
+    /// Credentials, config, log and status.
     pub root: PathBuf,
+    /// Checkouts and downloads, which are safe to delete while the daemon is stopped.
+    pub cache: PathBuf,
 }
 
 impl ChimeraPaths {
     pub fn new(root: PathBuf) -> Self {
-        Self { root }
+        Self {
+            root,
+            cache: default_cache(),
+        }
     }
 
     pub fn config_file(&self) -> PathBuf {
@@ -119,24 +125,22 @@ impl ChimeraPaths {
         self.runners_dir().join(name)
     }
 
-    pub fn work_dir(&self) -> PathBuf {
-        self.root.join("work")
-    }
-
+    // Checkouts are at `<owner>/<repo>/<runner>` in the same directory. A GitHub owner
+    // cannot start with an underscore, so the names below never collide with one.
     pub fn tmp_dir(&self) -> PathBuf {
-        self.root.join("tmp")
+        self.cache.join("_tmp")
     }
 
     pub fn tool_cache_dir(&self) -> PathBuf {
-        self.root.join("tool-cache")
+        self.cache.join("_tool-cache")
     }
 
     pub fn actions_dir(&self) -> PathBuf {
-        self.root.join("actions")
+        self.cache.join("_actions")
     }
 
     pub fn externals_dir(&self) -> PathBuf {
-        self.root.join("externals")
+        self.cache.join("_externals")
     }
 
     pub fn pid_file(&self) -> PathBuf {
@@ -148,7 +152,7 @@ impl ChimeraPaths {
     }
 
     pub fn cache_dir(&self) -> PathBuf {
-        self.root.join("cache")
+        self.cache.join("_cache")
     }
 
     pub fn cache_entries_dir(&self) -> PathBuf {
@@ -168,6 +172,12 @@ pub fn default_root() -> PathBuf {
     dirs::home_dir()
         .map(|h| h.join(".chimera"))
         .unwrap_or_else(|| PathBuf::from("/tmp/chimera"))
+}
+
+fn default_cache() -> PathBuf {
+    dirs::home_dir()
+        .map(|h| h.join(".cache/chimera"))
+        .unwrap_or_else(|| PathBuf::from("/tmp/chimera-cache"))
 }
 
 pub fn load_config(path: &Path) -> Result<ChimeraConfig> {
